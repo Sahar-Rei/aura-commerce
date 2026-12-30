@@ -1,0 +1,81 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAllowlistedAdminEmail() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == "mrsahargames0@gmail.com"
+        && request.auth.token.email_verified == true;
+    }
+
+    function hasAdminClaimOrRole() {
+      return request.auth.token.role == "admin"
+        || (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin"
+        );
+    }
+
+    function isAdmin() {
+      return isSignedIn() && isAllowlistedAdminEmail() && hasAdminClaimOrRole();
+    }
+
+    // Storefront catalog (publicly readable if active; admins can read archived too)
+    // Mutations are exclusively handled via Cloud Functions Admin SDK.
+    match /products/{productId} {
+      allow read: if resource.data.active == true || isAdmin();
+      allow write: if false;
+    }
+
+    // Sensitive product COGS & margin data (admin only)
+    match /productCosts/{productId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Full user profiles (self or admin only)
+    match /users/{uid} {
+      allow read: if (isSignedIn() && request.auth.uid == uid) || isAdmin();
+      allow write: if false;
+    }
+
+    // Privacy-safe member directory projection for authenticated users
+    match /memberDirectory/{uid} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // Orders (buyer sees own orders; admin sees all orders)
+    match /orders/{orderId} {
+      allow read: if (isSignedIn() && resource.data.userId == request.auth.uid) || isAdmin();
+      allow write: if false;
+    }
+
+    // Financial ledger (sales, refunds, payouts) - admin only
+    match /ledgerTransactions/{txId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Staff share / commission configuration - admin only
+    match /staffShares/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Server-only idempotency store
+    match /idempotencyKeys/{keyId} {
+      allow read, write: if false;
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
